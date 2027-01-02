@@ -421,7 +421,7 @@ pub(crate) unsafe fn own_are(
             }
             _ => {
                 let keys = own_keys(heap, prog, class, raw, false);
-                let lacks = |n: &str| !n.starts_with(['!', '*']);
+                let lacks = |n: &str| !n.starts_with(['!', '*', '=', '+', '@']);
                 keys.is_empty() && str_ref(names).split_terminator('\0').all(lacks)
             }
         }

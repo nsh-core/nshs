@@ -398,6 +398,11 @@ impl Checker<'_> {
         if let ([ty], false, None) = (&spreads[..], named, expected) {
             expected = self.index_type(*ty).map(|_| *ty);
         }
+        if spreads.len() > 1 || named && !spreads.is_empty() {
+            if let Some(merged) = self.merge_records(ctx, props, &spreads, expected, span) {
+                return merged;
+            }
+        }
         let mut stmts = Vec::new();
         let mut spreads = Spreads::default();
         let Some((plain, names)) =

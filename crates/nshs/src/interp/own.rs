@@ -436,12 +436,26 @@ fn is_marked(names: &str, mark: u8, name: &str) -> bool {
 
 /// Whether it does not matter that property `name` is `undefined`.
 fn may_be_undefined(names: &str, name: &str) -> bool {
-    is_marked(names, b'!', name) || is_marked(names, b'-', name)
+    marked(names).any(|(mark, n)| n == name && matches!(mark, b'!' | b'-' | b'=' | b'+'))
 }
 
 /// Whether `own` (names, and whether each is certain to be one) are those
 /// of `names`, in their order.
 fn match_names<'a>(own: impl Iterator<Item = (&'a str, bool)>, names: &str) -> bool {
+    if names.starts_with(['=', '+', '@']) {
+        // Overwrites have no effect on key order. Both inputs enumerate
+        // unique names, so checking the count also catches missing keys.
+        let mut new = marked(names).filter(|n| n.0 == b'=');
+        let mut count = 0;
+        for (name, certain) in own {
+            let overwrite = is_marked(names, b'+', name) || is_marked(names, b'@', name);
+            if !certain || !overwrite && new.next() != Some((b'=', name)) {
+                return false;
+            }
+            count += 1;
+        }
+        return count == marked(names).count();
+    }
     let mut left = marked(names).filter(|n| n.0 != b'-');
     for (name, certain) in own.filter(|o| !is_marked(names, b'-', o.0)) {
         loop {
@@ -516,6 +530,11 @@ pub(crate) unsafe fn instance_own_are(
 /// As for [`instance_own_are`].
 unsafe fn know(heap: &Heap, class: &Class, raw: Raw, names: &str) -> Known {
     let fields = &class.fields;
+    // A record merge skips reads of earlier sources on a shape hit. It
+    // cannot skip their getters, even if every key will be overwritten.
+    if names.starts_with(['=', '+', '@']) && fields.iter().any(|f| f.0.is_compiler_field()) {
+        return Known::AreNot;
+    }
     // (Their order depends on their names; the `name` of an error; a function
     // the object may have of its own.)
     let varies = |f: &Field| index_name(&f.0).is_some() || f.0.own_method_of().is_some();

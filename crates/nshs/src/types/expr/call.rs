@@ -347,7 +347,9 @@ impl Checker<'_> {
             }
         }
         let obj = self.check_expr(ctx, object, None);
-        let takes = self.module.receivers || self.borrowed_methods.contains(&method.name);
+        let takes = self.module.receivers
+            || self.borrowed_methods.contains(&method.name)
+            || self.prelude_callable_field(obj.ty, &method.name);
         let given_receiver = given_receiver
             || matches!(&object.kind, ast::ExprKind::Ident(id) if id.name == super::adapter::BOUND_OBJECT);
         // (`f.call(x)` of an `any` value: see `any_function_method`.)

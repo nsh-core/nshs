@@ -1,0 +1,6 @@
+[object Object] [object Object]
+[object Object]
+true false
+[object Object] true true true
+true false [object Object]
+hasOwnProperty propertyIsEnumerable isPrototypeOf valueOf toString

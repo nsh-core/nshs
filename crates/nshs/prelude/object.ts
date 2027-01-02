@@ -148,48 +148,6 @@ interface PropertyDescriptor {
 type PropertyDescriptorMap = Record<string, PropertyDescriptor>;
 
 /**
- * The `Object` functions, written over the static type of their argument:
- * `for...in` over an object with known fields runs the body once per
- * field (so `o[k]` is a field access), over a dictionary once per key.
- */
-/**
- * `Object.prototype.hasOwnProperty`, used through `call` / `apply` (as
- * `Object.prototype.hasOwnProperty.call(o, key)`): whether `o` has an own
- * enumerable property named `key`, a declared one or one of its dynamic
- * area (design doc 11.17).
- */
-interface __HasOwnProperty {
-  call(o: unknown, key: string | number | symbol): boolean;
-  apply(o: unknown, args: [string | number | symbol]): boolean;
-}
-
-/** `Object.prototype.toString`, used through `call`. */
-interface __ObjectToString {
-  call(o: unknown): string;
-}
-
-/** `Object.prototype.isPrototypeOf`, used through `call`. */
-interface __IsPrototypeOf {
-  call(prototype: any, o: any): boolean;
-}
-
-/** `Object.prototype.valueOf`, used through `call`. */
-interface __ObjectValueOf {
-  call(o: any): any;
-}
-
-/**
- * `Object.prototype`: these methods only (see the differences document).
- */
-interface __ObjectPrototype {
-  readonly hasOwnProperty: __HasOwnProperty;
-  readonly propertyIsEnumerable: __HasOwnProperty;
-  readonly isPrototypeOf: __IsPrototypeOf;
-  readonly valueOf: __ObjectValueOf;
-  readonly toString: __ObjectToString;
-}
-
-/**
  * A class as `x.constructor` gives it, with its prototype: one object per
  * class (`__classAt`), so that both can be compared.
  */
@@ -588,47 +546,6 @@ function __asRecord(source: any): Record<string, any> {
 }
 
 namespace Object {
-  /** The prototype of objects: its methods through `call` / `apply`. */
-  export const prototype: __ObjectPrototype = {
-    hasOwnProperty: {
-      call(o: unknown, key: string | number | symbol): boolean {
-        return __hasOwnProperty(o, key);
-      },
-      apply(o: unknown, args: [string | number | symbol]): boolean {
-        return __hasOwnProperty(o, args[0]);
-      },
-    },
-    propertyIsEnumerable: {
-      call(o: unknown, key: string | number | symbol): boolean {
-        return __isEnumerable(o, key);
-      },
-      apply(o: unknown, args: [string | number | symbol]): boolean {
-        return __isEnumerable(o, args[0]);
-      },
-    },
-    isPrototypeOf: {
-      call(prototype: any, o: any): boolean {
-        if (o === null || (typeof o !== "object" && typeof o !== "function")) {
-          return false;
-        }
-        let of: any = __above(o);
-        while (of !== null && of !== prototype) {
-          of = __above(of);
-        }
-        return of !== null;
-      },
-    },
-    valueOf: {
-      call(o: any): any {
-        return o;
-      },
-    },
-    toString: {
-      call(o: unknown): string {
-        return __objectTag(o);
-      },
-    },
-  };
 
   /**
    * The prototype of `o`'s class: `C.prototype` for an instance of `C`,

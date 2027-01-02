@@ -213,8 +213,9 @@ pub(crate) fn expr_has_effect(e: &hir::Expr) -> bool {
 }
 
 /// Whether `e` only makes a new value of constants and functions.
-pub(crate) fn only_makes_value(e: &hir::Expr) -> bool {
+pub(crate) fn only_makes_value(e: &hir::Expr, constant: &impl Fn(hir::GlobalId) -> bool) -> bool {
     let makes = match &e.kind {
+        ExprKind::Load(Place::Global(id)) => return constant(*id),
         ExprKind::Closure { captures, .. } => captures.is_empty(),
         ExprKind::Const(_)
         | ExprKind::ObjectLit { .. }
@@ -223,7 +224,7 @@ pub(crate) fn only_makes_value(e: &hir::Expr) -> bool {
         | ExprKind::BoxValue(_) => true,
         _ => false,
     };
-    makes && children(e).all(only_makes_value)
+    makes && children(e).all(|child| only_makes_value(child, constant))
 }
 
 fn stmt_has_effect(s: &hir::Stmt) -> bool {

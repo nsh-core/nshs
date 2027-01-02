@@ -584,11 +584,11 @@ impl<'a> Checker<'a> {
                 // something reads: one that nothing did in the program
                 // before may be needed now.
                 let mut rest = Vec::new();
+                let mut constants = Vec::new();
                 for stmt in code {
                     match stmt {
                         hir::Stmt::InitGlobal { global, ref init }
-                            if !matches!(init.kind, ExprKind::Const(_))
-                                && hirwalk::only_makes_value(init) =>
+                            if self.prelude_constant(global, init, &mut constants) =>
                         {
                             let info = &self.globals[global.0 as usize];
                             let (name, span) = (info.name.clone(), init.span);
@@ -992,9 +992,33 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Only depend on literals already split out in this pass. An earlier
+    /// literal with side effects still runs in the file's remaining code.
+    fn prelude_constant(
+        &self,
+        global: GlobalId,
+        value: &hir::Expr,
+        literals: &mut Vec<GlobalId>,
+    ) -> bool {
+        let span = self.globals[global.0 as usize].span;
+        if !self.in_prelude(span)
+            || matches!(value.kind, ExprKind::Const(_))
+            || !hirwalk::only_makes_value(value, &|id| {
+                self.globals[id.0 as usize].span.file == span.file && literals.contains(&id)
+            })
+        {
+            return false;
+        }
+        if self.literal_globals.contains_key(&global) {
+            literals.push(global);
+        }
+        true
+    }
+
     /// Moves the making of the prelude's constants out of the module's
     /// code, each into a function of its own (see [`hir::LAZY_INIT`]).
     pub(super) fn split_constants(&self, init: &mut hir::Function, funcs: &mut Vec<hir::Function>) {
+        let mut constants = Vec::new();
         for stmt in &mut init.body {
             let hir::Stmt::InitGlobal {
                 global,
@@ -1003,13 +1027,10 @@ impl<'a> Checker<'a> {
             else {
                 continue;
             };
-            let global = &self.globals[global.0 as usize];
-            if !self.in_prelude(global.span)
-                || matches!(value.kind, ExprKind::Const(_))
-                || !hirwalk::only_makes_value(value)
-            {
+            if !self.prelude_constant(*global, value, &mut constants) {
                 continue;
             }
+            let global = &self.globals[global.0 as usize];
             let span = value.span;
             let call = hir::Expr {
                 kind: ExprKind::Call {

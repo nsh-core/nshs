@@ -453,8 +453,11 @@ impl Checker<'_> {
         };
         let own = method.is_some_and(|object| same_path(object, receiver));
         let borrowed = match &function.kind {
+            // The callable part of a function with properties must keep the
+            // receiver when binding through a property of another value.
             ast::ExprKind::Member { property, .. } => {
-                self.borrowed_methods.contains(&property.name)
+                (how.name == "bind" && property.name == ast::CALL_MEMBER)
+                    || self.borrowed_methods.contains(&property.name)
             }
             // (What `bind_function` evaluated, for one that may take it.)
             ast::ExprKind::Ident(id) => id.name.starts_with("#tmp"),
@@ -523,11 +526,63 @@ impl Checker<'_> {
                     true => field,
                     false => self.class_getter_type(c, name),
                 };
-                read.is_some_and(|t| t.members().into_iter().any(is_callable))
+                read.is_some_and(|t| {
+                    t.members()
+                        .into_iter()
+                        .any(|m| is_callable(m) || self.has_call_member(m))
+                })
             }
             // (What an interface calls a method may be a property's.)
             None => ty == Ty::Any || ty.is_structural(),
         }
+    }
+
+    /// Whether `ty` is an object type with a callable `#call` member (an
+    /// expando).
+    fn has_call_member(&self, ty: Ty) -> bool {
+        if let Some(c) = self.class_index(ty) {
+            return self.classes[c].field(ast::CALL_MEMBER).is_some();
+        }
+        matches!(
+            ty.kind(),
+            crate::hir::TyKind::Object(fields, _)
+                if fields.iter().any(|f| f.0 == ast::CALL_MEMBER)
+        )
+    }
+
+    /// Whether `name` of `ty` is a prelude callable expando (such as a method
+    /// of `Object.prototype`), which expects its receiver via `__giveReceiver`
+    /// even when user code declares no `this`-parameter functions.
+    pub(super) fn prelude_callable_field(&self, ty: Ty, name: &str) -> bool {
+        if matches!(
+            self.prelude_get("Object.prototype"),
+            Some(Binding::Global { id, .. }) if self.globals[id.0 as usize].ty == Some(ty)
+        ) {
+            return true;
+        }
+        let field_ty = if let Some(c) = self.class_index(ty) {
+            self.classes[c].field(name).map(|(_, f)| f.ty)
+        } else if let crate::hir::TyKind::Object(fields, _) = ty.kind() {
+            fields.iter().find(|f| f.0 == name).map(|f| f.1)
+        } else {
+            None
+        };
+        let Some(field_ty) = field_ty else {
+            return false;
+        };
+        if let Some(fc) = self.class_index(field_ty) {
+            return self.classes[fc]
+                .field(ast::CALL_MEMBER)
+                .is_some_and(|(_, call)| self.in_prelude(call.span));
+        }
+        if let Some(Binding::Global { id, .. }) = self.prelude_get("Object.prototype") {
+            if let Some(proto_ty) = self.globals[id.0 as usize].ty {
+                if let crate::hir::TyKind::Object(fields, _) = proto_ty.kind() {
+                    return fields.iter().any(|f| f.1 == field_ty);
+                }
+            }
+        }
+        false
     }
 
     /// Whether `name` is declared as a property of `ty` (no method) with a

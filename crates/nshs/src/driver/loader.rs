@@ -124,7 +124,16 @@ pub(crate) fn parse_with_prelude(
             of_object && new.any(|name| used(sources, &|text| text.contains(name)))
         };
         if !lists_all && !part.used_by(texts) && !named() {
-            unused.extend(globals::declared(part.text));
+            if part.name == "<prelude:object_prototype>" {
+                let m = add(
+                    sources,
+                    "<prelude:object_prototype_stub>",
+                    "namespace Object { export const prototype = {}; }\n".into(),
+                );
+                prelude_mods.push(m);
+            } else {
+                unused.extend(globals::declared(part.text));
+            }
             continue;
         }
         declared.extend(globals::declared(part.text));

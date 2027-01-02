@@ -42,6 +42,7 @@ pub(crate) const PRELUDES: &[Prelude] = preludes! {
     "array";
     "collections";
     "object";
+    "object_prototype" if uses_object_prototype;
     "console";
     "modules" if |text| text.contains("import(");
     // Binary data uses `bigint` (`BigInt64Array`, `DataView.getBigInt64`), and
@@ -240,6 +241,19 @@ fn uses_float16(text: &str) -> bool {
 
 fn uses_disposable(text: &str) -> bool {
     text.contains("DisposableStack") || text.contains("SuppressedError")
+}
+
+/// Whether `text` may read `Object.prototype` or its methods.
+fn uses_object_prototype(text: &str) -> bool {
+    [
+        "prototype",
+        "Prototype",
+        "__proto__",
+        "Reflect",
+        "globalThis",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
 }
 
 /// Whether `text` mentions `bigint`, `BigInt` or a bigint literal (`12n`).

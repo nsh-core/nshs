@@ -217,6 +217,11 @@ impl Checker<'_> {
         if self.is_empty_object(bound) {
             return !t.is_nullable() && t != Ty::Void;
         }
+        // (A recursive alias in a union: its members.)
+        let (t, bound) = (t.flat(), bound.flat());
+        if t.is_union() && !t.within(bound) {
+            return t.members().into_iter().all(|m| self.satisfies(m, bound));
+        }
         // (`T extends readonly unknown[] | []`: any member; `unknown[]`
         // takes every array and tuple.)
         if bound.is_union() && !t.is_union() {
@@ -265,7 +270,12 @@ impl Checker<'_> {
             || self.upcasts_to(t, bound)
             // (An interface that extends the class.)
             || self.extends_class(t, bound)
+            // (Nothing is converted to the constraint, so a property may be
+            // stored otherwise: `dir: boolean` for `dir?: boolean`.)
             || self.structural_mismatch(t, bound) == Some(None)
+            || ((t.is_structural() || self.class_index(t).is_some())
+                && bound.is_structural()
+                && self.can_coerce_to(t, bound))
             || self.function_extends(t, bound)
     }
 
@@ -1871,9 +1881,12 @@ impl Checker<'_> {
             outer: Vec::new(),
             ns: self.item_ns(item),
         };
-        let Some((tys, checked)) = self.infer_call(ctx, &sig, type_args, args, span) else {
+        let Some((mut tys, checked)) = self.infer_call(ctx, &sig, type_args, args, span) else {
             return error_expr(span);
         };
+        if let ([o], [arg], true) = (&mut tys[..], args, type_args.is_empty()) {
+            *o = self.with_optional(ctx, sig.ret, arg, *o);
+        }
         let Some(func) = self.instantiate_fn(template, tys, span) else {
             return self.failed_call(ctx, args, span);
         };
@@ -2290,6 +2303,17 @@ impl Checker<'_> {
                 });
                 if let Some(el) = el {
                     self.unify_te(e, el, vars, bindings);
+                }
+            }
+            // (`T[] & { note?: string }`: from the array.)
+            ast::TypeExpr::Intersection(parts, _) if ty.elem().is_some() => {
+                for p in parts {
+                    if matches!(
+                        p,
+                        ast::TypeExpr::Array(..) | ast::TypeExpr::ReadonlyArray(..)
+                    ) {
+                        self.unify_te(p, ty, vars, bindings);
+                    }
                 }
             }
             ast::TypeExpr::Union(parts, _) => {

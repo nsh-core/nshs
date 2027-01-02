@@ -273,6 +273,13 @@ impl Checker<'_> {
                 if let Some(class) = self.class_index(obj.ty) {
                     return self.field_read(ctx, obj, class, property, span);
                 }
+                let mut obj = obj;
+                if let Some((array, fields)) = obj.ty.array_ext() {
+                    if let Some(f) = fields.iter().find(|f| f.0 == property.name) {
+                        return self.ext_read(obj, &property.name, f.1, span);
+                    }
+                    obj.ty = array;
+                }
                 if property.name == "length" {
                     // (One stored as an array may be used as one of any
                     // length: `const xs: number[] = pair; xs.push(3)`.)
@@ -676,12 +683,15 @@ impl Checker<'_> {
         index: &ast::Expr,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let object = obj.ty.is_structural() || self.class_index(obj.ty).is_some();
-        if !object
-            || obj.ty.elem().is_some()
-            || obj.ty.dict_value().is_some()
-            || crate::types::typeops::tuple_elems(obj.ty).is_some()
-        {
+        // (Of a union: every member an object.)
+        let object = |c: &Self, t: Ty| {
+            (t.is_structural() || c.class_index(t).is_some())
+                && t.elem().is_none()
+                && t.dict_value().is_none()
+                && crate::types::typeops::tuple_elems(t).is_none()
+        };
+        let of = obj.ty.flat().members();
+        if of.is_empty() || !of.iter().all(|&m| object(self, m)) {
             return Err(obj);
         }
         // (A key that is `any` may name anything: so is the value.)
@@ -724,9 +734,53 @@ impl Checker<'_> {
         Err(obj)
     }
 
-    /// The names of the properties of an object of type `ty`.
-    fn key_literals(&mut self, ty: Ty) -> Vec<String> {
-        self.property_names(ty).unwrap_or_default()
+    /// `({ a: x, b: y })[key]`, an object literal looked up where it is
+    /// written by any string or number: the property of that name, or
+    /// `undefined`. `obj`, the literal, when it is no such lookup.
+    pub(super) fn literal_lookup(
+        &mut self,
+        ctx: &mut FnCtx,
+        obj: hir::Expr,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let mut literal = object;
+        while let ast::ExprKind::ConstAssert(inner) = &literal.kind {
+            literal = inner;
+        }
+        let is_literal = matches!(
+            literal.kind,
+            ast::ExprKind::Object(_) | ast::ExprKind::ObjectComputed(_)
+        );
+        if !is_literal || !matches!(obj.ty.kind(), hir::TyKind::Object(..)) {
+            return Err(obj);
+        }
+        let (key, _) = self.speculate(|c| c.check_expr(ctx, index, None).ty);
+        if !matches!(key, Ty::Str | Ty::F64) || self.static_prop_key(ctx, index).is_some() {
+            return Err(obj);
+        }
+        let fields = self.fields_of(obj.ty).unwrap_or_default();
+        let ty = Ty::union((fields.into_iter().map(|f| f.1)).chain([Ty::Undefined]));
+        let mut stmts = Vec::new();
+        let object = self.bind_temp(ctx, obj, &mut stmts);
+        let read = run_time_property(&object, index, ty, span);
+        let value = self.check_expr(ctx, &read, None);
+        let ty = value.ty;
+        Ok(seq(stmts, value, ty, span))
+    }
+
+    /// The names of the properties of an object of type `ty`: of a union,
+    /// those all its members have.
+    pub(crate) fn key_literals(&mut self, ty: Ty) -> Vec<String> {
+        let mut members = ty.flat().members().into_iter();
+        let first = members.next().and_then(|m| self.property_names(m));
+        let mut names = first.unwrap_or_default();
+        for m in members {
+            let others = self.property_names(m).unwrap_or_default();
+            names.retain(|n| others.contains(n));
+        }
+        names
     }
 
     /// Whether `name` is a method of class type `ty` whose result is being
@@ -967,14 +1021,25 @@ impl Checker<'_> {
                             mk(ExprKind::NonNull(Box::new(read)), Ty::Str, span)
                         }
                     }
-                    t if t.elem().is_some() => checked_elem(mk(
-                        ExprKind::Load(Place::Elem {
-                            array: Box::new(obj),
-                            index: Box::new(idx),
-                        }),
-                        t.elem().unwrap(),
-                        span,
-                    )),
+                    t if t.elem().is_some() => {
+                        // (Checked, as another reference to the array may have
+                        // put something else there; of the common type where
+                        // it cannot be.)
+                        let fixed = fixed_elem_at(t, index)
+                            .filter(|&own| t.elem().unwrap().is_reference() && self.castable(own));
+                        let read = checked_elem(mk(
+                            ExprKind::Load(Place::Elem {
+                                array: Box::new(obj),
+                                index: Box::new(idx),
+                            }),
+                            t.elem().unwrap(),
+                            span,
+                        ));
+                        match fixed {
+                            Some(ty) => self.narrow_checked(read, ty),
+                            None => read,
+                        }
+                    }
                     Ty::Str => mk(
                         ExprKind::StrIndex {
                             string: Box::new(obj),
@@ -1632,4 +1697,15 @@ fn union_of_lists(t: Ty) -> Option<Ty> {
         None => crate::types::typeops::tuple_elems(m).map(Ty::union),
     });
     Some(Ty::union(elems.collect::<Option<Vec<Ty>>>()?))
+}
+
+/// The type of its own that the element of array type `array` at `index` has,
+/// written as a number (see [`Ty::fixed_elem`]).
+pub(super) fn fixed_elem_at(array: Ty, index: &ast::Expr) -> Option<Ty> {
+    match index.kind {
+        ast::ExprKind::Number { value, .. } if value >= 0.0 && value.fract() == 0.0 => {
+            array.fixed_elem(value as usize)
+        }
+        _ => None,
+    }
 }

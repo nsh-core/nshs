@@ -1,0 +1,8 @@
+read TypeError cannot convert a number to `string`
+destructured TypeError cannot convert a number to `string`
+parameter TypeError cannot convert a number to `string`
+rest a
+written B
+alias TypeError cannot store an object in a `(number | string)[]` (used as `unknown[]`)
+after alias 1
+object TypeError cannot convert a string to `{ id: number }`

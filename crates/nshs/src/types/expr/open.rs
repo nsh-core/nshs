@@ -1,6 +1,6 @@
 //! `as`, and values read by name at run time (design doc 11.17).
 
-use super::coerce::{literal_narrowing, same_value};
+use super::coerce::{literal_narrowing, reads_only, same_value};
 use crate::{
     diagnostics::{
         codes,
@@ -901,7 +901,7 @@ impl Checker<'_> {
         // read as the target's (written ones checked, as for any array
         // used as one of a supertype's); a `readonly` one passed as such.
         // (A tuple of them too, and of `string | T[]` the array type.)
-        if depth > 0 || target.is_readonly_array() {
+        if depth > 0 || reads_only(target) {
             let from_arr = from.tuple_array().unwrap_or(from);
             let tn = target.non_null();
             let tarr = match tn
@@ -1239,7 +1239,9 @@ impl Checker<'_> {
         // (() => boolean)`, is adapted whatever `from` holds.)
         let lacked = |n: &str| lacks.iter().any(|l| l == n);
         let readable = want.fields.iter().all(|f| {
+            // (`unknown`: any value.)
             self.castable(f.1)
+                || f.1.is_dynamic()
                 || fn_ok(self, &f.0, f.1)
                 || lacked(&f.0)
                 || self.value_or_fn(f.1)
@@ -1247,6 +1249,7 @@ impl Checker<'_> {
         }) && want.methods.iter().all(|m| match m.0.getter_of() {
             Some(p) => {
                 self.castable(m.2)
+                    || m.2.is_dynamic()
                     || fn_ok(self, p, m.2)
                     || lacked(p)
                     || self.value_or_fn(m.2)

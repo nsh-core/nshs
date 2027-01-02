@@ -15,6 +15,10 @@ use std::{
 
 use crate::diagnostics::map::HashMap;
 
+/// The name of `T` among the properties of a [`TyKind::Ext`] that is
+/// `[A, ...T[]]` (see [`Ty::rest_elem`]).
+pub const REST: &str = "...";
+
 /// An nshs type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ty(u32);
@@ -32,11 +36,21 @@ pub enum ObjectKind {
     /// Those of a tuple whose elements from this one on may be missing
     /// (`[A, B?]`): always stored as an array, of the ones there are.
     OptionalTuple(u32),
+    /// The properties of an object type of which those with their bits set
+    /// are optional, `x?: T` (bit 31: all from there on). Only in what
+    /// `Object.values` takes (see `types::optional`): for anything else
+    /// optional ones are of a type with `undefined`, as any property may be.
+    Optional(u32),
 }
 
 impl ObjectKind {
     pub fn is_tuple(self) -> bool {
-        self != ObjectKind::Object
+        !matches!(self, ObjectKind::Object | ObjectKind::Optional(_))
+    }
+
+    /// Whether the property at `i` is optional (see [`Self::Optional`]).
+    pub fn is_optional(self, i: usize) -> bool {
+        matches!(self, ObjectKind::Optional(bits) if bits >> i.min(31) & 1 == 1)
     }
 
     /// A number for it, another for each kind.
@@ -46,6 +60,7 @@ impl ObjectKind {
             ObjectKind::Tuple => 1,
             ObjectKind::ArrayTuple => 2,
             ObjectKind::OptionalTuple(n) => 3 + u64::from(n),
+            ObjectKind::Optional(bits) => (1 << 40) + u64::from(bits),
         }
     }
 
@@ -124,6 +139,12 @@ pub enum TyKind {
     /// it is used as) with properties the class does not declare, read
     /// and written by name in the object (its dynamic area, design doc
     /// 11.17) and checked against their types. Properties sorted by name.
+    ///
+    /// Or `T[] & { p?: U, ... }`, an array with such properties. Those named
+    /// by an index are the elements it always has: `[A, ...T[]]` is the array
+    /// of the common type with the property `0: A`, its elements read from
+    /// the array and checked likewise, and `T` under the name [`REST`] where
+    /// it is less than the common type.
     Ext(Ty, Vec<(String, Ty)>),
     /// `object`: any non-primitive value (not `null` / `undefined`); the
     /// representation of `unknown`, and like it must be narrowed before
@@ -433,6 +454,10 @@ impl Ty {
             // `type F = () => F | null`, `type L = [number, L | null]`.
             TyKind::Func(..) => true,
             TyKind::Object(_, kind) => kind.is_tuple(),
+            // `type Tree = [string, ...Tree[]]`.
+            TyKind::Ext(array, _) => array
+                .elem()
+                .is_some_and(|e| matches!(e.kind(), TyKind::Union(_))),
             _ => false,
         };
         if body == self || !shape {
@@ -472,7 +497,7 @@ impl Ty {
 
     /// Whether this is a `readonly T[]`.
     pub fn is_readonly_array(self) -> bool {
-        matches!(self.kind(), TyKind::ReadonlyArray(_))
+        matches!(self.without_ext().kind(), TyKind::ReadonlyArray(_))
     }
 
     /// `RegExpExecArray` (`exec`) or `RegExpMatchArray`.
@@ -520,6 +545,23 @@ impl Ty {
     pub fn object(mut fields: Vec<(String, Ty)>) -> Ty {
         fields.sort_by(|a, b| a.0.cmp(&b.0));
         Ty::intern(TyKind::Object(fields, ObjectKind::Object))
+    }
+
+    /// The object type with properties `fields` of which those in `names`
+    /// are optional (see [`ObjectKind::Optional`]).
+    pub fn optional_object(mut fields: Vec<(String, Ty)>, names: &[String]) -> Ty {
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        let is = |f: &(String, Ty)| names.contains(&f.0);
+        let first = (fields.iter().take(31).enumerate()).filter(|(_, f)| is(f));
+        let mut bits = first.fold(0, |bits, (i, _)| bits | 1 << i);
+        if fields.len() > 31 && fields[31..].iter().all(is) {
+            bits |= 1 << 31;
+        }
+        let kind = match bits {
+            0 => ObjectKind::Object,
+            _ => ObjectKind::Optional(bits),
+        };
+        Ty::intern(TyKind::Object(fields, kind))
     }
 
     /// The tuple type `[A, B]` of the element types `elems` (at least one),
@@ -784,6 +826,9 @@ impl Ty {
             return Ty::Unknown;
         }
         flat.retain(|t| *t != Ty::Never);
+        if flat.iter().any(|t| matches!(t.kind(), TyKind::Ext(..))) {
+            Ty::merge_fixed(&mut flat);
+        }
         flat.sort_by_key(|t| t.0);
         flat.dedup();
         match flat.len() {
@@ -791,6 +836,48 @@ impl Ty {
             1 => flat[0],
             _ => Ty::intern(TyKind::Union(flat)),
         }
+    }
+
+    /// Makes those of `types` that are one array type but for the types of
+    /// their fixed elements one: `[A, ...T[]] | [B, ...T[]]` is `[A | B,
+    /// ...T[]]`, and with `T[]` just that, so that it is used as an array.
+    fn merge_fixed(types: &mut Vec<Ty>) {
+        let positional = |t: &Ty| match t.array_ext() {
+            Some((_, fields)) => {
+                (fields.iter()).all(|f| f.0 == REST || f.0.parse::<usize>().is_ok())
+            }
+            None => t.elem().is_some(),
+        };
+        let mut i = 0;
+        while i < types.len() {
+            let base = types[i].without_ext();
+            let alike = |t: &Ty| t.without_ext() == base && positional(t);
+            let same: Vec<Ty> = types.iter().copied().filter(alike).collect();
+            if same.len() > 1 && same.iter().any(|&t| t != same[0]) {
+                types.retain(|t| !alike(t));
+                types.insert(i.min(types.len()), Ty::with_fixed_of(base, &same));
+            }
+            i += 1;
+        }
+    }
+
+    /// The array type `base` with the fixed elements that all of `types`, of
+    /// that array type, have.
+    fn with_fixed_of(base: Ty, types: &[Ty]) -> Ty {
+        let n = types.iter().map(|t| t.fixed_elems()).min().unwrap_or(0);
+        let common = base.elem().unwrap_or(Ty::Error);
+        let of =
+            |f: &dyn Fn(Ty) -> Option<Ty>| Ty::union(types.iter().map(|&t| f(t).unwrap_or(common)));
+        let fixed = (0..n).map(|i| (i.to_string(), of(&|t| t.fixed_elem(i))));
+        let mut fields: Vec<(String, Ty)> = fixed.collect();
+        if fields.iter().all(|f| f.1 == common) {
+            return base;
+        }
+        let rest = of(&|t| t.rest_elem(n));
+        if rest != common {
+            fields.push((REST.to_string(), rest));
+        }
+        Ty::ext(base, fields)
     }
 
     /// The members of a union, or the type itself.
@@ -950,8 +1037,40 @@ impl Ty {
             }
             TyKind::MatchIndices(e) => Some(*e),
             TyKind::TemplateStrings => Some(Ty::Str),
+            TyKind::Ext(base, _) => base.elem(),
             _ => None,
         }
+    }
+
+    /// The array type and the properties of a [`TyKind::Ext`] type of an
+    /// array: `T[] & { p?: U }`, or `[A, ...T[]]` with its fixed elements.
+    pub fn array_ext(self) -> Option<(Ty, &'static [(String, Ty)])> {
+        match self.kind() {
+            TyKind::Ext(base, fields) if base.elem().is_some() => Some((*base, fields)),
+            _ => None,
+        }
+    }
+
+    /// The type of the element at `i` that an array of this type always has
+    /// (`A` of `[A, ...T[]]`).
+    pub fn fixed_elem(self, i: usize) -> Option<Ty> {
+        let (_, fields) = self.array_ext()?;
+        fields.iter().find(|f| f.0.parse() == Ok(i)).map(|f| f.1)
+    }
+
+    /// The type of the elements of this array type from `from` on: `T` of
+    /// `[A, ...T[]]` where that is less than the array's own (`A | T`), with
+    /// the types of fixed elements that are among them.
+    pub fn rest_elem(self, from: usize) -> Option<Ty> {
+        let (_, fields) = self.array_ext()?;
+        let rest = fields.iter().find(|f| f.0 == REST)?.1;
+        let fixed = (from..).map_while(|i| self.fixed_elem(i));
+        Some(Ty::union(fixed.chain([rest])))
+    }
+
+    /// How many elements [`Ty::fixed_elem`] gives: those from the first on.
+    pub fn fixed_elems(self) -> usize {
+        (0..).take_while(|&i| self.fixed_elem(i).is_some()).count()
     }
 
     /// The element type of `T[]` and `readonly T[]`: arrays that are nothing
@@ -1144,7 +1263,28 @@ impl fmt::Display for Ty {
                     interner().read().expect("type interner").class_names[c.0 as usize].clone();
                 f.write_str(&name)
             }
-            TyKind::Ext(base, fields) => write!(f, "{base} & {}", Ty::object(fields.clone())),
+            TyKind::Ext(base, fields) => {
+                let fixed = self.fixed_elems();
+                if fixed == 0 {
+                    return write!(f, "{base} & {}", Ty::object(fields.clone()));
+                }
+                // (`[A, ...T[]]`.)
+                if base.is_readonly_array() {
+                    f.write_str("readonly ")?;
+                }
+                f.write_str("[")?;
+                for elem in (0..fixed).filter_map(|i| self.fixed_elem(i)) {
+                    write!(f, "{elem}, ")?;
+                }
+                let rest = self.rest_elem(fixed).or(base.elem());
+                write!(f, "...{}]", Ty::array(rest.unwrap_or(Ty::Error)))?;
+                let named = |n: &str| n != REST && n.parse::<usize>().is_err();
+                let named: Vec<_> = fields.iter().filter(|x| named(&x.0)).cloned().collect();
+                match named.is_empty() {
+                    true => Ok(()),
+                    false => write!(f, " & {}", Ty::object(named)),
+                }
+            }
             TyKind::Func(params, ret, rest) => {
                 f.write_str("(")?;
                 for (i, p) in params.iter().enumerate() {
@@ -1250,7 +1390,7 @@ enum Shape {
     TemplateStrings,
     Class(String),
     Interface(String),
-    Object(Vec<(String, u32)>),
+    Object(Vec<(String, u32)>, ObjectKind),
     /// (And whether they are stored as arrays whatever their elements.)
     Tuple(Vec<u32>, ObjectKind),
     Ext(u32, Vec<(String, u32)>),
@@ -1290,9 +1430,10 @@ impl TypeTable {
                     let elems = ty.tuple_fields().unwrap_or_default();
                     Shape::Tuple(elems.iter().map(at).collect(), *kind)
                 }
-                TyKind::Object(fields, _) => {
-                    Shape::Object(fields.iter().map(|(n, t)| (n.clone(), at(t))).collect())
-                }
+                TyKind::Object(fields, kind) => Shape::Object(
+                    fields.iter().map(|(n, t)| (n.clone(), at(t))).collect(),
+                    *kind,
+                ),
                 TyKind::Ext(base, fields) => {
                     let base = at(base);
                     Shape::Ext(
@@ -1364,7 +1505,7 @@ impl TypeTable {
             Shape::TemplateStrings => Ty::template_strings(),
             Shape::Class(name) => class(name).unwrap_or_else(|| Ty::new_class(name)),
             Shape::Interface(name) => Ty::new_interface(name),
-            Shape::Object(list) => Ty::object(fields(list, &mut at)?),
+            Shape::Object(list, kind) => Ty::intern(TyKind::Object(fields(list, &mut at)?, *kind)),
             Shape::Tuple(elems, kind) => Ty::tuple_of(all(elems, &mut at)?, *kind),
             Shape::Ext(base, list) => Ty::ext(at(*base)?, fields(list, &mut at)?),
             Shape::Func(params, ret, rest) => {

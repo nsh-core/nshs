@@ -1,0 +1,107 @@
+error[NSHS2001]: expected `number`, found `number | undefined`
+ --> indexed_key_narrowing.ts:6:9
+  |
+6 |     use(obj[other]);
+  |         ^^^^^^^^^^
+  |
+  = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+ --> indexed_key_narrowing.ts:9:11
+  |
+9 |       use(obj[key]);
+  |           ^^^^^^^^
+  |
+  = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:13:11
+   |
+13 |       use(obj[key]);
+   |           ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:16:9
+   |
+16 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:20:9
+   |
+20 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:24:9
+   |
+24 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:28:9
+   |
+28 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:32:9
+   |
+32 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:34:7
+   |
+34 |   use(obj[key]);
+   |       ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | string | undefined`
+  --> indexed_key_narrowing.ts:39:9
+   |
+39 |     use(mixed[key]);
+   |         ^^^^^^^^^^
+   |
+   = help: narrow the value first, e.g. with `typeof` or `instanceof`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:46:9
+   |
+46 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:52:9
+   |
+52 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+error[NSHS2001]: expected `number`, found `number | undefined`
+  --> indexed_key_narrowing.ts:59:9
+   |
+59 |     use(obj[key]);
+   |         ^^^^^^^^
+   |
+   = help: the value may be `undefined`; check it first (`if (x != null)`) or use `x!`
+
+warning[NSHS-P2001]: property of an `any` value written at run time
+
+warning[NSHS-P2001]: property of an `any` value written at run time

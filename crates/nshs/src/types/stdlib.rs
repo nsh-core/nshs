@@ -12,7 +12,7 @@ use crate::{
     types::{
         destructure::{member, name_expr},
         hir_build::{error_expr, mk, seq},
-        narrow::{Base, NKey},
+        narrow::{Base, NKey, Step},
         Binding, Checker, FnCtx,
     },
 };
@@ -233,7 +233,7 @@ impl Checker<'_> {
         let Some(Binding::Global { id, .. }) = self.module_get(&object.name) else {
             return None;
         };
-        let key = NKey::Field(Base::Global(id), vec![name.to_owned()]);
+        let key = NKey::Field(Base::Global(id), vec![Step::Name(name.to_owned())]);
         let ty = self.narrowed(ctx, &key).unwrap_or(declared);
         Some((key, ty))
     }

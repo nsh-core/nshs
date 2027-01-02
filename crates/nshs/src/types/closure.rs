@@ -2988,7 +2988,7 @@ fn inherited_fields(
     known
         .filter_map(|(k, &t)| match k {
             // (Not of elements at variables of the parent.)
-            NKey::Field(b, path) if *b == base && !path.iter().any(|f| f.starts_with('[')) => {
+            NKey::Field(b, path) if *b == base && path.iter().all(|f| f.key_type().is_none()) => {
                 Some((NKey::Field(Base::Capture(index), path.clone()), t))
             }
             _ => None,

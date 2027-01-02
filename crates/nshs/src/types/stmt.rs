@@ -1293,8 +1293,11 @@ impl<'a> Checker<'a> {
             match self.lookup(ctx, name) {
                 Some(Binding::Local { id, .. }) => ids.push(id),
                 Some(Binding::Global { id, .. }) => globals.push(id),
-                // (Of `declare global`.)
-                None => self.forget_field(ctx, name),
+                None => match ctx.captures.iter().position(|c| c.name == *name) {
+                    Some(i) => self.forget_capture(ctx, i as u32),
+                    // (Of `declare global`.)
+                    None => self.forget_field(ctx, name),
+                },
                 _ => {}
             }
         }

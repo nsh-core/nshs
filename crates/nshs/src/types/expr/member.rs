@@ -13,7 +13,7 @@ use crate::{
     types::{
         class::StaticMember,
         hir_build::{error_expr, mk, seq},
-        narrow::NKey,
+        narrow::{NKey, Step},
         prelude::PreludeFn,
         Binding, Checker, FnCtx,
     },
@@ -612,58 +612,128 @@ impl Checker<'_> {
     /// name when possible: `const` string/number, enum member, or `const`
     /// `symbol` variable (see `symkeys`).
     pub(crate) fn static_prop_key(&mut self, ctx: &mut FnCtx, key: &ast::Expr) -> Option<String> {
-        if let Some(c) = self.const_of(ctx, key) {
-            return match c {
-                Const::Str(s) => Some(s),
-                Const::F64(n) => Some(number_text(n)),
+        match self.resolve_element_key(ctx, key, false)? {
+            Step::Name(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The property name, or the variable whose value selects the property.
+    pub(crate) fn element_key(&mut self, ctx: &mut FnCtx, key: &ast::Expr) -> Option<Step> {
+        self.resolve_element_key(ctx, key, true)
+    }
+
+    fn resolve_element_key(
+        &mut self,
+        ctx: &mut FnCtx,
+        key: &ast::Expr,
+        allow_var: bool,
+    ) -> Option<Step> {
+        fn single_literal_name(ty: Ty) -> Option<String> {
+            let hir::TyKind::Literal(_, values) = ty.kind() else {
+                return None;
+            };
+            match values.as_slice() {
+                [Lit::Str(s)] => Some(s.clone()),
+                [Lit::Num(bits)] => Some(number_text(f64::from_bits(*bits))),
+                _ => None,
+            }
+        }
+        fn const_name(c: &Const) -> Option<Step> {
+            match c {
+                Const::Str(s) => Some(Step::Name(s.clone())),
+                Const::F64(n) => Some(Step::Name(number_text(*n))),
+                _ => None,
+            }
+        }
+
+        // Fast path for identifier keys: resolve the name once instead of
+        // repeating lookup across `const_of`, symbol checks, and `path_of`.
+        if let ast::ExprKind::Ident(id) = &key.kind {
+            let own_key = id.name.ends_with(crate::types::loops::OWN_KEY);
+            return match self.resolve_name(ctx, &id.name) {
+                Some(Binding::Local { id: l, mutable }) => {
+                    if !mutable {
+                        if let Some(c) = ctx.const_locals.get(&l) {
+                            return const_name(c);
+                        }
+                    }
+                    let ty = self
+                        .narrowed(ctx, &NKey::Local(l))
+                        .unwrap_or(ctx.locals[l.0 as usize].ty);
+                    if !own_key {
+                        if let Some(name) = single_literal_name(ty) {
+                            return Some(Step::Name(name));
+                        }
+                    }
+                    (allow_var && !ctx.assigned.by_closure(&id.name)).then_some(Step::Local(l, ty))
+                }
+                Some(Binding::Global { id: g, mutable }) => {
+                    if !mutable {
+                        if let Some(c) = self.const_globals.get(&g) {
+                            return const_name(c);
+                        }
+                        if let Some(sty) = self.symbol_ty() {
+                            // (One of a function that names a member is the
+                            // module's: see `syntax`'s `localkeys`.)
+                            if self.globals[g.0 as usize].ty == Some(sty) {
+                                let name = self.globals[g.0 as usize].name.clone();
+                                return Some(Step::Name(crate::types::symkeys::symbol_key(
+                                    &name,
+                                    self.global_init(g),
+                                )));
+                            }
+                        }
+                    }
+                    let declared = self.globals[g.0 as usize].ty?;
+                    let ty = self.narrowed(ctx, &NKey::Global(g)).unwrap_or(declared);
+                    if !own_key {
+                        if let Some(name) = single_literal_name(ty) {
+                            return Some(Step::Name(name));
+                        }
+                    }
+                    allow_var.then_some(Step::Global(g, ty))
+                }
+                Some(Binding::Captured(i)) => {
+                    let ty = self
+                        .narrowed(ctx, &NKey::Capture(i))
+                        .unwrap_or(ctx.captures[i as usize].ty);
+                    if !own_key {
+                        if let Some(name) = single_literal_name(ty) {
+                            return Some(Step::Name(name));
+                        }
+                    }
+                    (allow_var && !ctx.captures[i as usize].boxed).then_some(Step::Capture(i, ty))
+                }
+                None if !own_key && !self.is_class_capture(ctx, &id.name) => {
+                    let (_, ty) = self.global_path(ctx, &id.name)?;
+                    single_literal_name(ty).map(Step::Name)
+                }
                 _ => None,
             };
         }
+
+        if let Some(c) = self.const_of(ctx, key) {
+            return const_name(&c);
+        }
         if let Some(key) = crate::types::symkeys::registered(key) {
-            return Some(crate::diagnostics::names::registered_symbol_name(key));
+            return Some(Step::Name(
+                crate::diagnostics::names::registered_symbol_name(key),
+            ));
         }
         // (`N.key` of a namespace or a module.)
         if let ast::ExprKind::Member { .. } = &key.kind {
             if let Some(named) = self.ns_rewrite(ctx, key) {
-                return self.static_prop_key(ctx, &named);
+                return self.static_prop_key(ctx, &named).map(Step::Name);
             }
         }
-        if let ast::ExprKind::Ident(id) = &key.kind {
-            if let Some(sty) = self.symbol_ty() {
-                // (One of a function that names a member is the module's: see
-                // `syntax`'s `localkeys`.)
-                if let Some(Binding::Global {
-                    id: g,
-                    mutable: false,
-                }) = self.resolve_name(ctx, &id.name)
-                {
-                    if self.globals[g.0 as usize].ty == Some(sty) {
-                        let name = self.globals[g.0 as usize].name.clone();
-                        return Some(crate::types::symkeys::symbol_key(
-                            &name,
-                            self.global_init(g),
-                        ));
-                    }
-                }
-            }
-        }
-        // A variable of a literal type (`k: K` where `K` is `"a"`): not a
-        // string only said to be it.
-        let said = match &key.kind {
-            ast::ExprKind::As { .. } => true,
-            ast::ExprKind::Ident(id) => id.name.ends_with(crate::types::loops::OWN_KEY),
-            _ => false,
-        };
-        if said {
+        // A path of a literal type (`o.k` where `k: "a"`): not a string only
+        // said to be it (`as`).
+        if matches!(&key.kind, ast::ExprKind::As { .. }) {
             return None;
         }
-        let (path, declared) = self.path_of(ctx, key)?;
-        let ty = ctx.known(&path).unwrap_or(declared);
-        match ty.literals()?.1.as_slice() {
-            [Lit::Str(s)] if ty.is_literal() => Some(s.clone()),
-            [Lit::Num(bits)] if ty.is_literal() => Some(number_text(f64::from_bits(*bits))),
-            _ => None,
-        }
+        let (_, ty) = self.path_of(ctx, key)?;
+        single_literal_name(ty).map(Step::Name)
     }
 
     /// `o[k]` with `k` a union of literals naming properties of `o`

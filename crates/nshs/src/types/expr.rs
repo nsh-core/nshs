@@ -581,7 +581,11 @@ impl Checker<'_> {
                 self.call_expected = saved;
                 read
             }
-            ast::ExprKind::Index { object, index, .. } => {
+            ast::ExprKind::Index {
+                object,
+                index,
+                optional,
+            } => {
                 let missing_ok = std::mem::take(&mut self.index_missing_ok);
                 self.dict_missing_ok = false;
                 if let Some(e) = self.enum_index(ctx, e) {
@@ -593,9 +597,10 @@ impl Checker<'_> {
                 let x = self.index_expr(ctx, obj, object.span, index, span);
                 self.match_missing_ok = false;
                 self.dict_missing_ok = false;
-                // A narrowed tuple element (`r[0]` after `r[0] !== null`).
-                if let Some((key @ NKey::Field(..), _)) = self.path_of(ctx, e) {
-                    if let Some(t) = self.narrowed(ctx, &key) {
+                // Only resolve the element path for a read when there
+                // are field facts it might use.
+                if !optional {
+                    if let Some((key, t)) = self.narrowed_index(ctx, e, object, index) {
                         return self.narrow_path_read(ctx, &key, x, t);
                     }
                 }

@@ -47,7 +47,7 @@ impl Given {
             };
             let within = (1..path.len()).map(|n| NKey::Field(*base, path[..n].to_vec()));
             if (object.into_iter().chain(within)).any(|k| self.0.contains_key(&k))
-                || path.iter().any(|name| name.starts_with('['))
+                || path.iter().any(|step| step.key_type().is_some())
             {
                 return None;
             }

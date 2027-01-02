@@ -768,6 +768,9 @@ impl Checker<'_> {
                         };
                         let value = dict.ty.dict_value().unwrap_or(Ty::Any);
                         let by_name = self.entry_fn(PreludeFn::EntryDelete, value, span);
+                        if !ctx.narrow.is_empty() || !ctx.inherited.is_empty() {
+                            self.forget_target(ctx, expr);
+                        }
                         return mk(
                             ExprKind::DictDelete {
                                 dict: Box::new(dict),

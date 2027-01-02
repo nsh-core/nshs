@@ -644,6 +644,8 @@ handlers! { at;
     JmpGtI32 { a, b, rel } => branch!(at, rel, at.i32(a) > at.i32(b));
     JmpEqI32 { a, b, rel } => branch!(at, rel, at.i32(a) == at.i32(b));
     JmpNeI32 { a, b, rel } => branch!(at, rel, at.i32(a) != at.i32(b));
+    JmpEqStr { a, b, rel } => branch!(at, rel, str_eq(at.get(a), at.get(b)));
+    JmpNeStr { a, b, rel } => branch!(at, rel, !str_eq(at.get(a), at.get(b)));
     JmpLtF64 { a, b, rel } => branch!(at, rel, at.f64(a) < at.f64(b));
     JmpNotLtF64 { a, b, rel } => {
         let less = at.f64(a) < at.f64(b);

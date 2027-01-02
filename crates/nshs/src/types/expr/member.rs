@@ -808,7 +808,30 @@ impl Checker<'_> {
             Some(other) => (other, keys),
             None => {
                 let (last, rest) = keys.split_last().expect("a key");
-                (prop(last), rest)
+                // (A key that is missing, `undefined as K`, names nothing:
+                // `undefined`, no read by name, whose call would slow down
+                // the loop around it.)
+                let (ty, _) = self.speculate(|c| c.check_expr(ctx, &prop(last), None).ty);
+                let as_type = |x, ty: Ty| {
+                    ex(ast::ExprKind::As {
+                        expr: Box::new(x),
+                        ty: ast::TypeExpr::Internal(ty.to_raw(), span),
+                    })
+                };
+                let none = crate::types::destructure::name_expr("undefined", span);
+                let value = match ty.holds_missing() {
+                    true => ex(ast::ExprKind::Cond {
+                        cond: Box::new(ex(ast::ExprKind::Binary {
+                            op: ast::BinaryOp::LooseEq,
+                            lhs: Box::new(i.clone()),
+                            rhs: Box::new(ex(ast::ExprKind::Null)),
+                        })),
+                        then: Box::new(as_type(as_type(none, Ty::Unknown), ty)),
+                        else_: Box::new(prop(last)),
+                    }),
+                    false => prop(last),
+                };
+                (value, rest)
             }
         };
         let chain = rest.iter().rev().fold(last, |chain, k| {

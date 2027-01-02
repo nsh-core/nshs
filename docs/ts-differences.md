@@ -264,6 +264,7 @@ The methods and accessors of the prototypes of built-in classes can be read (`Ob
 | 抛出非 `Error` 的值 | 原样抛出，`catch` 得到原值 | 相同（`throw "x"`、`Promise.reject(1)`、`gen.throw(v)` 都可以）。`catch (e)` 的变量是 `any`，写明 `unknown` 时按 `unknown` 收窄 |
 | `Error` 子类中的 `get name()` / `get message()` | 每次读取时调用 | 对象造好时（构造函数结束处）求一次值；此后访问器所读的字段再变，`name` / `message` 不变。`message` 的访问器只在没有给出消息时起作用（同 JS） |
 | `const u: U = JSON.parse(s)`（期望类型为 `U`） | 返回 `any`，不检查 | `JSON.parse` 是前导库中的泛型 `parse<T>(text): T`，`T` 由期望类型推断（通用的泛型推断规则），按 `U` 直接解析并检查，类型不符抛 `TypeError`（缺少的属性为 `undefined`）；推断不出时 `T` 为其缺省类型 `any`（`parse<T = any>`，同 TS 的推断规则与返回类型），得到的值经 `any` 在运行时读取 |
+| An array in parsed data where the type is an object (`[]`, which some JSON encoders write for an empty table) | Used as it is | Used as it is when all properties of the type are optional, each of which then reads as `undefined`; else a `TypeError`. In a union with an array type it is of that one |
 | `JSON.parse` 的 `reviver` 参数 | 支持 | 不支持（design.md 11.14） |
 | `JSON.parse<T>(s)` | 没有类型参数（返回 `any`） | 见 4.4 |
 | 重载函数的调用结果 | 类型为所选签名的返回类型，运行时不检查 | 实现的返回值按所选签名的返回类型在运行时检查，不符抛 `TypeError`（`undefined` 照常通过） |

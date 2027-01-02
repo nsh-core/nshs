@@ -527,7 +527,10 @@ impl Checker<'_> {
         // returns (a value of `unknown` is one of `any`). So does one of
         // several function types, called as it was made when it is of it.
         let is_function = |t: &Ty| t.signature().is_some();
-        let functions = (from.members().iter()).all(|m| m.is_nullish() || is_function(m));
+        // (And one of a union with the function type among others, `string |
+        // (() => T)`.)
+        let has_it = from.is_union() && (target.members().iter()).all(|&m| from.has_member(m));
+        let functions = has_it || (from.members().iter()).all(|m| m.is_nullish() || is_function(m));
         if (from.is_dynamic() || functions) && target.members().iter().any(is_function) {
             let mut a = x.clone();
             a.ty = Ty::Any;

@@ -1881,6 +1881,7 @@ impl Checker<'_> {
                     && (self.comparable_functions(a, b)
                         || self.comparable_dicts(a, b)
                         || self.comparable_objects(a, b)
+                        || shares_member(a, b)
                         || (a.elem().is_some() && b.elem().is_some())) =>
             {
                 let (l, r) = operands;
@@ -2450,6 +2451,13 @@ impl Checker<'_> {
         };
         mk(ExprKind::Concat(parts), ty, span)
     }
+}
+
+/// Whether `a` and `b` have a member in common besides `null` and
+/// `undefined` (`T | null` and `T | undefined`).
+fn shares_member(a: Ty, b: Ty) -> bool {
+    let of_b = b.members();
+    (a.members().into_iter()).any(|m| !m.is_nullish() && of_b.contains(&m))
 }
 
 /// The members of `ty` that have truthy values: not `null` and `undefined`,

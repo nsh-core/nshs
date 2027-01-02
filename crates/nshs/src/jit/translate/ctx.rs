@@ -993,7 +993,8 @@ impl Ctx<'_, '_> {
     /// `a === b` on strings (an `I8`): decided inline when they are the
     /// same object, differ in length, or are both one-byte strings of one
     /// unit (which are always the shared ones); otherwise by the runtime.
-    pub(crate) fn str_equal(&mut self, a: Value, b: Value) -> Value {
+    /// `missing`: whether `a` and `b` may be `null` or `undefined`.
+    pub(crate) fn str_equal(&mut self, a: Value, b: Value, missing: (bool, bool)) -> Value {
         let join = self.b.create_block();
         self.b.append_block_param(join, types::I8);
         let yes = self.b.ins().iconst(types::I8, 1);
@@ -1009,13 +1010,20 @@ impl Ctx<'_, '_> {
 
         // (`null` or `undefined` equals only itself.)
         self.b.switch_to_block(lengths);
-        let lo = self.b.ins().umin(a, b);
-        let nullish = self.is_nullish(lo);
-        let lengths = self.b.create_block();
-        self.b
-            .ins()
-            .brif(nullish, join, &[BlockArg::Value(no)], lengths, NO_ARGS);
-        self.b.switch_to_block(lengths);
+        let lo = match missing {
+            (true, true) => Some(self.b.ins().umin(a, b)),
+            (true, false) => Some(a),
+            (false, true) => Some(b),
+            (false, false) => None,
+        };
+        if let Some(lo) = lo {
+            let nullish = self.is_nullish(lo);
+            let lengths = self.b.create_block();
+            self.b
+                .ins()
+                .brif(nullish, join, &[BlockArg::Value(no)], lengths, NO_ARGS);
+            self.b.switch_to_block(lengths);
+        }
         let la = self.b.ins().load(types::I32, mem(), a, AUX);
         let lb = self.b.ins().load(types::I32, mem(), b, AUX);
         let differ = self.b.ins().icmp(IntCC::NotEqual, la, lb);

@@ -50,16 +50,19 @@ pub(crate) fn shown_name(name: String) -> String {
         return name;
     }
     let mut out = String::new();
-    let mut open: Vec<usize> = Vec::new();
+    let mut open = Vec::new();
     let mut before = '\0';
     for c in name.chars() {
         let arrow = before == '=' && c == '>';
         before = c;
         out.push(c);
         match c {
-            '{' | '<' | '(' | '[' => open.push(out.len()),
+            '{' => open.push((out.len(), '}')),
+            '<' => open.push((out.len(), '>')),
+            '(' => open.push((out.len(), ')')),
+            '[' => open.push((out.len(), ']')),
             '}' | '>' | ')' | ']' if !arrow => {
-                if let Some(from) = open.pop() {
+                if let Some((from, _)) = open.pop() {
                     if open.is_empty() && out.len() - from > LONG / 2 {
                         out.truncate(from);
                         out.push('…');
@@ -69,6 +72,14 @@ pub(crate) fn shown_name(name: String) -> String {
             }
             _ => {}
         }
+    }
+    // A shortened type can end before its closing bracket. Elide the
+    // group as usual so a symbol key in it cannot hide the method name
+    // that follows (see `diagnostics::names::own_part`).
+    if let Some(&(from, close)) = open.first().filter(|_| name.ends_with("...")) {
+        out.truncate(from);
+        out.push('…');
+        out.push(close);
     }
     out
 }
@@ -2746,7 +2757,7 @@ impl Checker<'_> {
             return None;
         }
         let env = self.type_arguments(&decl.type_params, &args, &decl.name.name, span)?;
-        let name = format!("{}<{}>", decl.name.name, type_list(&args));
+        let name = Ty::instance_name(&decl.name.name, &args);
         let idx = self.classes.len();
         self.classes.push(ClassInfo {
             ty: Ty::new_class(&name),
@@ -3062,7 +3073,7 @@ impl Checker<'_> {
             return None;
         }
         let env = self.type_arguments(&params, &args, &base, span)?;
-        let name = format!("{base}<{}>", type_list(&args));
+        let name = Ty::instance_name(&base, &args);
         let ty = Ty::new_interface(&name);
         let idx = self.ifaces.len();
         self.ifaces.push(IfaceInfo {
@@ -3119,8 +3130,7 @@ impl Checker<'_> {
             // A union that refers to itself with the same arguments
             // (`type S<T> = T | S<T>[]`): a recursive type, defined once
             // the body is resolved.
-            let shown = args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-            let display = format!("{}<{}>", name.name, shown.join(", "));
+            let display = Ty::instance_name(&name.name, &args);
             return Some(
                 *self
                     .recursive_generic_unions
@@ -3130,7 +3140,7 @@ impl Checker<'_> {
         }
         if self.resolving_generic_aliases.contains(&key) {
             let named = type_params.iter().map(|p| p.name.name.clone());
-            let shown = format!("{}<{}>", name.name, type_list(&args));
+            let shown = Ty::instance_name(&name.name, &args);
             let env = named.zip(args.iter().copied()).collect();
             if let Some(t) = self.recursive_object(item, &shown, env) {
                 return Some(t);

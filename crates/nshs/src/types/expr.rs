@@ -588,6 +588,10 @@ impl Checker<'_> {
                     return self.check_expr(ctx, &e, expected);
                 }
                 let obj = self.check_expr(ctx, object, None);
+                let obj = match self.literal_lookup(ctx, obj, object, index, span) {
+                    Ok(value) => return value,
+                    Err(obj) => obj,
+                };
                 self.match_missing_ok = missing_ok;
                 self.dict_missing_ok = missing_ok;
                 let x = self.index_expr(ctx, obj, object.span, index, span);

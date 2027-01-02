@@ -676,12 +676,15 @@ impl Checker<'_> {
         index: &ast::Expr,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let object = obj.ty.is_structural() || self.class_index(obj.ty).is_some();
-        if !object
-            || obj.ty.elem().is_some()
-            || obj.ty.dict_value().is_some()
-            || crate::types::typeops::tuple_elems(obj.ty).is_some()
-        {
+        // (Of a union: every member an object.)
+        let object = |c: &Self, t: Ty| {
+            (t.is_structural() || c.class_index(t).is_some())
+                && t.elem().is_none()
+                && t.dict_value().is_none()
+                && crate::types::typeops::tuple_elems(t).is_none()
+        };
+        let of = obj.ty.flat().members();
+        if of.is_empty() || !of.iter().all(|&m| object(self, m)) {
             return Err(obj);
         }
         // (A key that is `any` may name anything: so is the value.)
@@ -724,9 +727,53 @@ impl Checker<'_> {
         Err(obj)
     }
 
-    /// The names of the properties of an object of type `ty`.
-    fn key_literals(&mut self, ty: Ty) -> Vec<String> {
-        self.property_names(ty).unwrap_or_default()
+    /// `({ a: x, b: y })[key]`, an object literal looked up where it is
+    /// written by any string or number: the property of that name, or
+    /// `undefined`. `obj`, the literal, when it is no such lookup.
+    pub(super) fn literal_lookup(
+        &mut self,
+        ctx: &mut FnCtx,
+        obj: hir::Expr,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let mut literal = object;
+        while let ast::ExprKind::ConstAssert(inner) = &literal.kind {
+            literal = inner;
+        }
+        let is_literal = matches!(
+            literal.kind,
+            ast::ExprKind::Object(_) | ast::ExprKind::ObjectComputed(_)
+        );
+        if !is_literal || !matches!(obj.ty.kind(), hir::TyKind::Object(..)) {
+            return Err(obj);
+        }
+        let (key, _) = self.speculate(|c| c.check_expr(ctx, index, None).ty);
+        if !matches!(key, Ty::Str | Ty::F64) || self.static_prop_key(ctx, index).is_some() {
+            return Err(obj);
+        }
+        let fields = self.fields_of(obj.ty).unwrap_or_default();
+        let ty = Ty::union((fields.into_iter().map(|f| f.1)).chain([Ty::Undefined]));
+        let mut stmts = Vec::new();
+        let object = self.bind_temp(ctx, obj, &mut stmts);
+        let read = run_time_property(&object, index, ty, span);
+        let value = self.check_expr(ctx, &read, None);
+        let ty = value.ty;
+        Ok(seq(stmts, value, ty, span))
+    }
+
+    /// The names of the properties of an object of type `ty`: of a union,
+    /// those all its members have.
+    pub(crate) fn key_literals(&mut self, ty: Ty) -> Vec<String> {
+        let mut members = ty.flat().members().into_iter();
+        let first = members.next().and_then(|m| self.property_names(m));
+        let mut names = first.unwrap_or_default();
+        for m in members {
+            let others = self.property_names(m).unwrap_or_default();
+            names.retain(|n| others.contains(n));
+        }
+        names
     }
 
     /// Whether `name` is a method of class type `ty` whose result is being

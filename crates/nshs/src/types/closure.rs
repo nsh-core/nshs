@@ -548,8 +548,11 @@ struct Walker<'a> {
     nested_assigned: HashSet<&'a str>,
     /// See [`Assigned::last`].
     last: HashMap<&'a str, u32>,
-    /// The end of the outermost loop being walked.
-    loop_end: Option<u32>,
+    /// The ends of the loops being walked, the outermost first.
+    loops: Vec<u32>,
+    /// The variables declared in them, innermost last, with how many of
+    /// `loops` are around each: there is a new one each time around.
+    in_loops: Vec<(&'a str, usize)>,
     /// Inside nested functions: the names their scopes declare, which
     /// hide the enclosing function's variables of those names.
     scopes: Vec<HashSet<&'a str>>,
@@ -602,9 +605,19 @@ impl<'a> Walker<'a> {
         if nested {
             self.scopes.push(HashSet::default());
         }
+        let declared = self.in_loops.len();
         f(self);
+        self.in_loops.truncate(declared);
         if nested {
             self.scopes.pop();
+        }
+    }
+
+    /// Notes that the function being walked declares `name`, inside `around`
+    /// loops.
+    fn declared_in(&mut self, name: &'a str, around: usize) {
+        if self.depth == 0 && !self.loops.is_empty() {
+            self.in_loops.push((name, around));
         }
     }
 
@@ -663,8 +676,17 @@ impl<'a> Walker<'a> {
     /// Notes that `name` is assigned at `position`.
     fn assigned_at(&mut self, name: &'a str, position: u32) {
         self.assigned.insert(name);
+        // (The end of the outermost loop it lives through.)
+        let around = match self.loops.is_empty() {
+            true => 0,
+            false => {
+                let declared = self.in_loops.iter().rev().find(|d| d.0 == name);
+                declared.map_or(0, |d| d.1)
+            }
+        };
+        let end = self.loops.get(around).copied().unwrap_or(0);
         let last = self.last.entry(name).or_default();
-        *last = (*last).max(position).max(self.loop_end.unwrap_or(0));
+        *last = (*last).max(position).max(end);
     }
 
     fn stmt(&mut self, s: &'a ast::Stmt) {
@@ -673,20 +695,31 @@ impl<'a> Walker<'a> {
             s.kind,
             S::While { .. } | S::DoWhile { .. } | S::For { .. } | S::ForOf { .. }
         );
-        let outer = self.loop_end;
+        // (A loop's variables may be declared in an unbraced body.)
+        let declared = self.in_loops.len();
         if is_loop {
-            self.loop_end.get_or_insert(s.span.end);
+            self.loops.push(s.span.end);
         }
         self.stmt_in_loop(s);
-        self.loop_end = outer;
+        if is_loop {
+            self.loops.pop();
+            self.in_loops.truncate(declared);
+        }
     }
 
     fn stmt_in_loop(&mut self, s: &'a ast::Stmt) {
         use ast::StmtKind as S;
         match &s.kind {
-            S::Let { init, name, .. } => {
+            S::Let {
+                init, name, kind, ..
+            } => {
                 self.declared_late(&name.name);
                 self.declare(&name.name);
+                let around = match kind {
+                    ast::LetKind::Var => 0,
+                    _ => self.loops.len(),
+                };
+                self.declared_in(&name.name, around);
                 if let Some(e) = init {
                     // `const t = setInterval(() => clearInterval(t))`: the
                     // variable is assigned after the closure captures it.
@@ -726,7 +759,12 @@ impl<'a> Walker<'a> {
                 body,
             } => self.scoped(|w| {
                 if let Some(i) = init {
+                    let declared = w.in_loops.len();
                     w.stmt(i);
+                    // (Each has the value the last one was given.)
+                    for d in &mut w.in_loops[declared..] {
+                        d.1 = d.1.min(w.loops.len() - 1);
+                    }
                 }
                 if let Some(c) = cond {
                     w.expr(c);
@@ -747,6 +785,7 @@ impl<'a> Walker<'a> {
                 self.expr(iterable);
                 self.scoped(|w| {
                     w.declare(&name.name);
+                    w.declared_in(&name.name, w.loops.len());
                     w.stmt(body);
                 });
             }
@@ -756,25 +795,38 @@ impl<'a> Walker<'a> {
                 self.expr(object);
                 self.scoped(|w| {
                     w.declare(&name.name);
+                    w.declared_in(&name.name, w.loops.len());
                     w.stmt(body);
                 });
             }
-            S::LetPattern { init, pattern, .. } => {
+            S::LetPattern {
+                init,
+                pattern,
+                kind,
+                ..
+            } => {
+                let around = match kind {
+                    ast::LetKind::Var => 0,
+                    _ => self.loops.len(),
+                };
                 self.expr(init);
                 self.pattern(pattern, false);
                 pattern.each_name(&mut |n| {
                     self.declared_late(&n.name);
                     self.declare(&n.name);
+                    self.declared_in(&n.name, around);
                 });
             }
             S::Switch { disc, cases } => {
                 self.expr(disc);
+                let declared = self.in_loops.len();
                 for c in cases {
                     if let Some(t) = &c.test {
                         self.expr(t);
                     }
                     self.stmts(&c.body);
                 }
+                self.in_loops.truncate(declared);
             }
             S::Function(f) => {
                 self.declared_late(&f.name.name);
